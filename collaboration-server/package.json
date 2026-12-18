@@ -1,0 +1,16 @@
+{
+  "name": "collaboration-server",
+  "version": "1.0.0",
+  "description": "Yjs WebSocket collaboration server for real-time code editing",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "y-websocket": "^1.5.2",
+    "yjs": "^13.6.20",
+    "ws": "^8.18.0"
+  }
+}
