@@ -59,6 +59,16 @@ def create_session_endpoint(
 ):
     """Create a new session booking request."""
     student = get_current_user_from_db(db, current_user)
+    if student.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only students can create session booking requests",
+        )
+    if session_data.scheduled_at <= datetime.now(session_data.scheduled_at.tzinfo):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Session must be scheduled for a future date and time",
+        )
 
     # Verify the mentor exists
     mentor = db.query(User).filter(
@@ -192,10 +202,10 @@ def accept_session(
             detail="Session not found",
         )
 
-    if session.mentor_id != user.id:
+    if session.mentor_id != user.id or user.role != "mentor":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the mentor can accept this session",
+            detail="Only the assigned mentor can accept this session",
         )
 
     if session.status != "pending":
@@ -232,10 +242,10 @@ def reject_session(
             detail="Session not found",
         )
 
-    if session.mentor_id != user.id:
+    if session.mentor_id != user.id or user.role != "mentor":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the mentor can reject this session",
+            detail="Only the assigned mentor can reject this session",
         )
 
     if session.status != "pending":
