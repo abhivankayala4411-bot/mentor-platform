@@ -1,7 +1,8 @@
 ﻿from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session, joinedload
 from app.core.security import get_current_user
-from app.database.base import get_db
+from app.database.base import get_db, SessionLocal
+from app.core.security import verify_supabase_token
 from app.services.session_service import (
     create_session,
     get_session_by_room_id,
@@ -329,15 +330,26 @@ def update_session_status_endpoint(
             detail="Session not found",
         )
 
-    # Verify the user is a participant
-    if session.mentor_id != user.id and session.student_id != user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to update this session",
-        )
+    # Enforce role-specific, valid state transitions.
+    if new_status in {"accepted", "rejected"}:
+        if user.id != session.mentor_id or user.role != "mentor":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the assigned mentor can accept or reject this session")
+        if session.status != "pending":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Only pending sessions can be accepted or rejected (current: {session.status})")
+    elif new_status == "cancelled":
+        if user.id != session.student_id or user.role != "student":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the requesting student can cancel this session")
+        if session.status not in {"pending", "accepted"}:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Session cannot be cancelled from status {session.status}")
+    elif new_status == "completed":
+        if user.id != session.mentor_id or user.role != "mentor":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the assigned mentor can complete this session")
+        if session.status != "accepted":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only accepted sessions can be completed")
+    else:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The requested status transition is not allowed")
 
-    updated_session = update_session_status(db, session_uuid, new_status)
-    return updated_session
+    return update_session_status(db, session_uuid, new_status)
 
 
 @router.post("/{session_id}/document")
@@ -387,108 +399,97 @@ def update_session_document_endpoint(
     }
 
 
-# Store active WebSocket connections per session_id for signaling relay
-_signaling_connections: dict = {}
+# Store active WebSocket connections per session_id for signaling relay.
+_signaling_connections: dict[str, dict[str, WebSocket]] = {}
 
 
 @router.websocket("/ws/signaling")
 async def signaling(websocket: WebSocket):
-    """WebRTC signaling endpoint for SDP offer/answer and ICE candidate exchange.
-    
-    Relays signaling messages between the two participants of a session.
-    Clients must send JSON with: type, senderId, roomId, and optionally sdp or candidate.
-    """
+    """Authenticated WebRTC signaling relay for the two session participants."""
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008, reason="Authentication required")
+        return
+
+    try:
+        claims = verify_supabase_token(token)
+        supabase_user_id = uuid.UUID(claims.get("sub", ""))
+    except Exception:
+        await websocket.close(code=1008, reason="Invalid authentication token")
+        return
+
     await websocket.accept()
-    
     session_id = None
     user_id = None
-    
+
     try:
         while True:
-            data = await websocket.receive_text()
+            raw_message = await websocket.receive_text()
             try:
-                message = json.loads(data)
-            except json.JSONDecodeError:
-                await websocket.send_text(json.dumps({
-                    "type": "error",
-                    "message": "Invalid JSON format",
-                }))
+                message = json.loads(raw_message)
+            except (json.JSONDecodeError, TypeError):
+                await websocket.send_text(json.dumps({"type": "error", "message": "Invalid JSON format"}))
                 continue
-            
-            msg_type = message.get("type")
-            sender_id = message.get("senderId")
-            room_id = message.get("roomId")
-            
-            # First message should establish the session context
+
             if session_id is None:
+                room_id = message.get("roomId")
+                sender_id = message.get("senderId")
                 if not room_id or not sender_id:
-                    await websocket.send_text(json.dumps({
-                        "type": "error",
-                        "message": "Missing roomId or senderId",
-                    }))
+                    await websocket.send_text(json.dumps({"type": "error", "message": "Missing roomId or senderId"}))
                     continue
-                
-                # Verify the user is a participant in this session
+
+                try:
+                    claimed_user_id = uuid.UUID(str(sender_id))
+                except (ValueError, TypeError):
+                    await websocket.send_text(json.dumps({"type": "error", "message": "Invalid senderId"}))
+                    continue
+
                 db = SessionLocal()
                 try:
-                    session = get_session_by_room_id(db, room_id)
-                    if not session:
-                        await websocket.send_text(json.dumps({
-                            "type": "error",
-                            "message": "Session not found",
-                        }))
+                    user = db.query(User).filter(User.supabase_user_id == supabase_user_id).first()
+                    session = get_session_by_room_id(db, str(room_id))
+                    if not user or user.id != claimed_user_id:
+                        await websocket.send_text(json.dumps({"type": "error", "message": "Authenticated user mismatch"}))
                         continue
-                    
-                    if str(session.mentor_id) != str(sender_id) and str(session.student_id) != str(sender_id):
-                        await websocket.send_text(json.dumps({
-                            "type": "error",
-                            "message": "Not authorized to access this session",
-                        }))
+                    if not session or user.id not in (session.mentor_id, session.student_id):
+                        await websocket.send_text(json.dumps({"type": "error", "message": "Not authorized for this session"}))
                         continue
-                    
+                    if session.status not in {"accepted", "completed"}:
+                        await websocket.send_text(json.dumps({"type": "error", "message": "This session is not available for joining"}))
+                        continue
                     session_id = str(session.id)
-                    user_id = str(sender_id)
+                    user_id = str(user.id)
                 finally:
                     db.close()
-                
-                # Store connection
-                if session_id not in _signaling_connections:
-                    _signaling_connections[session_id] = {}
-                _signaling_connections[session_id][user_id] = websocket
-                
-                # Notify that we're ready
-                await websocket.send_text(json.dumps({
-                    "type": "ready",
-                    "sessionId": session_id,
-                    "userId": user_id,
-                }))
+
+                room = _signaling_connections.setdefault(session_id, {})
+                previous = room.get(user_id)
+                if previous and previous is not websocket:
+                    try:
+                        await previous.close(code=1000, reason="Connection replaced")
+                    except Exception:
+                        pass
+                room[user_id] = websocket
+                await websocket.send_text(json.dumps({"type": "ready", "sessionId": session_id, "userId": user_id}))
                 continue
-            
-            # Relay message to the other participant
-            if session_id and _signaling_connections.get(session_id):
-                for uid, client_ws in _signaling_connections[session_id].items():
-                    if uid != user_id and client_ws.client_state == websocket.client_state.OPEN if hasattr(client_ws, 'client_state') else True:
-                        try:
-                            await client_ws.send_text(json.dumps({
-                                **message,
-                                "senderId": sender_id,
-                                "roomId": room_id,
-                            }))
-                        except Exception:
-                            # Client may be disconnected, remove it
-                            _signaling_connections[session_id].pop(uid, None)
-                
-                # Also echo back to sender for confirmation
-                await websocket.send_text(json.dumps({
-                    "type": "ack",
-                    "messageType": msg_type,
-                }))
-    
+
+            room = _signaling_connections.get(session_id, {})
+            for participant_id, client_ws in list(room.items()):
+                if participant_id == user_id:
+                    continue
+                try:
+                    await client_ws.send_text(json.dumps({**message, "senderId": user_id}))
+                except Exception:
+                    room.pop(participant_id, None)
+
+            await websocket.send_text(json.dumps({"type": "ack", "messageType": message.get("type")}))
+
     except WebSocketDisconnect:
         pass
     finally:
-        # Clean up connection on disconnect
-        if session_id and _signaling_connections.get(session_id):
-            _signaling_connections[session_id].pop(user_id, None)
-            if not _signaling_connections[session_id]:
+        if session_id and user_id:
+            room = _signaling_connections.get(session_id, {})
+            if room.get(user_id) is websocket:
+                room.pop(user_id, None)
+            if not room:
                 _signaling_connections.pop(session_id, None)
