@@ -11,8 +11,16 @@ export default function VideoCall({
   signalingUrl = 'ws://localhost:8000/api/sessions/ws/signaling',
 }) {
   const [isInitialized, setIsInitialized] = useState(false);
-  const [isInitiator, setIsInitiator] = useState(false);
   const [initError, setInitError] = useState(null);
+
+  const handleRemoteStream = useCallback(() => {}, []);
+  const handleConnectionState = useCallback((state) => {
+    console.log('WebRTC connection state:', state);
+  }, []);
+  const handleWebRTCError = useCallback((err) => {
+    console.error('WebRTC error:', err);
+    setInitError(err?.message || 'Unable to start video call');
+  }, []);
 
   const {
     localStream,
@@ -21,59 +29,21 @@ export default function VideoCall({
     isConnected,
     toggleMicrophone,
     toggleCamera,
-    cleanup,
-    createOffer,
-    sendIceCandidates,
   } = useWebRTC({
     roomId,
     userId,
     userName,
     userRole,
     signalingUrl,
-    onRemoteStream: (stream) => {
-      // Remote stream is handled by useWebRTC state
-    },
-    onConnectionStateChange: (state) => {
-      console.log('WebRTC connection state:', state);
-    },
-    onError: (err) => {
-      console.error('WebRTC error:', err);
-      setInitError(err.message);
-    },
+    onRemoteStream: handleRemoteStream,
+    onConnectionStateChange: handleConnectionState,
+    onError: handleWebRTCError,
   });
 
-  // Determine if this user is the initiator (mentor creates offer, student answers)
-  // In a 1-on-1 session, we can use userRole to decide
+  // Video signaling and offer/answer negotiation are managed by useWebRTC.
   useEffect(() => {
-    if (userRole === 'mentor') {
-      setIsInitiator(true);
-    }
-  }, [userRole]);
-
-  // Handle initialization
-  useEffect(() => {
-    if (localStream && !isInitialized) {
-      setIsInitialized(true);
-      setInitError(null);
-    }
-  }, [localStream, isInitialized]);
-
-  // If we're the initiator and peer connection is ready, create offer
-  useEffect(() => {
-    if (isInitiator && isInitialized && remoteStream === null) {
-      const timer = setTimeout(() => {
-        createOffer();
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [isInitiator, isInitialized, remoteStream, createOffer]);
-
-  // Handle ICE candidates after remote description
-  useEffect(() => {
-    if (isConnected) {
-      sendIceCandidates();
-    }
-  }, [isConnected, sendIceCandidates]);
+    if (localStream) setInitError(null);
+  }, [localStream]);
 
   if (initError) {
     return (
