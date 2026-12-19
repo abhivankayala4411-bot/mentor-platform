@@ -411,6 +411,7 @@ def update_session_document_endpoint(
 
 # Store active WebSocket connections per session_id for signaling relay.
 _signaling_connections: dict[str, dict[str, WebSocket]] = {}
+_signaling_pending: dict[str, list[dict]] = {}
 
 
 @router.websocket("/ws/signaling")
@@ -481,16 +482,32 @@ async def signaling(websocket: WebSocket):
                         pass
                 room[user_id] = websocket
                 await websocket.send_text(json.dumps({"type": "ready", "sessionId": session_id, "userId": user_id}))
+                # Deliver offers/candidates sent before this participant connected.
+                pending = _signaling_pending.pop(session_id, [])
+                for queued_message in pending:
+                    if queued_message.get("senderId") != user_id:
+                        await websocket.send_text(json.dumps(queued_message))
+                continue
+
+            if message.get("type") not in {"offer", "answer", "ice-candidate"}:
+                await websocket.send_text(json.dumps({"type": "error", "message": "Unsupported signaling message"}))
                 continue
 
             room = _signaling_connections.get(session_id, {})
+            relayed = False
             for participant_id, client_ws in list(room.items()):
                 if participant_id == user_id:
                     continue
                 try:
                     await client_ws.send_text(json.dumps({**message, "senderId": user_id}))
+                    relayed = True
                 except Exception:
                     room.pop(participant_id, None)
+
+            if not relayed:
+                _signaling_pending.setdefault(session_id, []).append({**message, "senderId": user_id})
+                # Keep only the most recent 100 signaling messages per room.
+                _signaling_pending[session_id] = _signaling_pending[session_id][-100:]
 
             await websocket.send_text(json.dumps({"type": "ack", "messageType": message.get("type")}))
 
@@ -503,3 +520,4 @@ async def signaling(websocket: WebSocket):
                 room.pop(user_id, None)
             if not room:
                 _signaling_connections.pop(session_id, None)
+                _signaling_pending.pop(session_id, None)
