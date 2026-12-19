@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const isTestEnvironment = import.meta.env.MODE === 'test';
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || (isTestEnvironment ? 'http://127.0.0.1:54321' : undefined);
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || (isTestEnvironment ? 'test-anon-key' : undefined);
 
 if (!supabaseUrl || !supabaseAnonKey) {
   console.warn(
