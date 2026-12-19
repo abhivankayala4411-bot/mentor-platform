@@ -35,6 +35,8 @@ def register(user_data: UserCreate, current_user: dict = Depends(get_current_use
             role=token_role,
         )
         return user
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(
