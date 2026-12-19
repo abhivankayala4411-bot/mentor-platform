@@ -4,11 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.database.base import engine, SessionLocal, Base, get_db
+from app.database.base import get_db
 from app.routes import auth, users, mentors, sessions, messages, admin
-
-# Create all database tables on startup
-Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title=settings.APP_NAME,
