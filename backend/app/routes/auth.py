@@ -11,15 +11,28 @@ router = APIRouter()
 
 
 @router.post("/register", response_model=UserOut)
-def register(user_data: UserCreate, db: Session = Depends(get_db)):
+def register(user_data: UserCreate, current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     """Register a new user by syncing from Supabase Auth."""
     try:
+        # Never trust identity fields supplied by the browser; bind registration to the verified JWT.
+        try:
+            token_user_id = uuid.UUID(str(current_user.get("sub", "")))
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject")
+        token_email = (current_user.get("email") or "").strip().lower()
+        if not token_email or token_user_id != user_data.supabase_user_id or token_email != str(user_data.email).strip().lower():
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration identity does not match the authenticated account")
+        metadata = current_user.get("user_metadata") or {}
+        token_name = str(metadata.get("name") or user_data.name).strip()
+        token_role = str(metadata.get("role") or user_data.role).strip().lower()
+        if token_role not in {"student", "mentor"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid account role")
         user = get_or_create_user(
             db,
-            supabase_user_id=user_data.supabase_user_id,
-            email=user_data.email,
-            name=user_data.name,
-            role=user_data.role,
+            supabase_user_id=token_user_id,
+            email=token_email,
+            name=token_name,
+            role=token_role,
         )
         return user
     except Exception as e:
