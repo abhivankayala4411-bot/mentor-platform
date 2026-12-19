@@ -1,293 +1,156 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
-export default function useWebRTC({
-  roomId,
-  userId,
-  userName,
-  userRole,
-  signalingUrl,
-  onRemoteStream,
-  onConnectionStateChange,
-  onError,
-}) {
+export default function useWebRTC({ roomId, userId, userRole, signalingUrl, onRemoteStream, onConnectionStateChange, onError }) {
   const peerConnectionRef = useRef(null);
   const localStreamRef = useRef(null);
   const signalingWsRef = useRef(null);
-  const iceCandidatesRef = useRef([]);
-  const remoteDescriptionRef = useRef(null);
-  const isInitiatorRef = useRef(false);
+  const remoteStreamRef = useRef(null);
+  const pendingCandidatesRef = useRef([]);
   const [connectionState, setConnectionState] = useState('new');
   const [localStream, setLocalStream] = useState(null);
   const [remoteStream, setRemoteStream] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
 
-  // Get STUN/TURN servers from config
-  const getIceServers = useCallback(() => {
-    const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
-    return iceServers;
-  }, []);
+  const getIceServers = useCallback(() => [{ urls: 'stun:stun.l.google.com:19302' }], []);
 
-  // Initialize local media stream
-  const initLocalStream = useCallback(async () => {
+  const createOffer = useCallback(async () => {
+    const pc = peerConnectionRef.current;
+    if (!pc || pc.signalingState !== 'stable') return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
-      return stream;
-    } catch (err) {
-      console.error('Error accessing media devices:', err);
-      onError?.(err);
-      throw err;
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (signalingWsRef.current?.readyState === WebSocket.OPEN) {
+        signalingWsRef.current.send(JSON.stringify({ type: 'offer', sdp: pc.localDescription, roomId, senderId: userId }));
+      }
+    } catch (error) {
+      onError?.(error);
     }
-  }, [onError]);
+  }, [roomId, userId, onError]);
 
-  // Create peer connection
   const createPeerConnection = useCallback(() => {
-    const pc = new RTCPeerConnection({
-      iceServers: getIceServers(),
-      iceCandidatePoolSize: 10,
-    });
-
-    pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        iceCandidatesRef.current.push(event.candidate);
-        // Send ICE candidate via signaling
-        if (signalingWsRef.current && signalingWsRef.current.readyState === WebSocket.OPEN) {
-          signalingWsRef.current.send(JSON.stringify({
-            type: 'ice-candidate',
-            candidate: event.candidate,
-            senderId: userId,
-            roomId,
-          }));
-        }
+    const pc = new RTCPeerConnection({ iceServers: getIceServers(), iceCandidatePoolSize: 10 });
+    localStreamRef.current?.getTracks().forEach(track => pc.addTrack(track, localStreamRef.current));
+    pc.onicecandidate = ({ candidate }) => {
+      if (candidate && signalingWsRef.current?.readyState === WebSocket.OPEN) {
+        signalingWsRef.current.send(JSON.stringify({ type: 'ice-candidate', candidate, roomId, senderId: userId }));
       }
     };
-
+    pc.ontrack = event => {
+      const stream = event.streams?.[0];
+      if (stream) {
+        remoteStreamRef.current = stream;
+        setRemoteStream(stream);
+        onRemoteStream?.(stream);
+      }
+    };
     pc.onconnectionstatechange = () => {
       setConnectionState(pc.connectionState);
       setIsConnected(pc.connectionState === 'connected');
       onConnectionStateChange?.(pc.connectionState);
     };
-
-    pc.ontrack = (event) => {
-      if (event.track && event.streams[0]) {
-        remoteStreamRef.current = event.streams[0];
-        setRemoteStream(event.streams[0]);
-        onRemoteStream?.(event.streams[0]);
-      }
-    };
-
+    peerConnectionRef.current = pc;
     return pc;
-  }, [getIceServers, userId, roomId, onRemoteStream, onConnectionStateChange]);
+  }, [getIceServers, roomId, userId, onRemoteStream, onConnectionStateChange]);
 
-  // Connect signaling WebSocket
-  const connectSignaling = useCallback(() => {
-    if (signalingWsRef.current) {
-      signalingWsRef.current.close();
-    }
-
-    const ws = new WebSocket(signalingUrl);
-    signalingWsRef.current = ws;
-
-    ws.onopen = () => {
-      console.log('Signaling WebSocket connected');
-      // Create peer connection after signaling is ready
-      const pc = createPeerConnection();
-      peerConnectionRef.current = pc;
-
-      // Add local stream tracks to peer connection
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, localStreamRef.current);
-        });
-      }
-
-      // If we're the initiator, create and send offer
-      if (isInitiatorRef.current) {
-        createOffer();
-      }
-    };
-
-    ws.onmessage = async (event) => {
-      try {
-        const data = JSON.parse(event.data);
-
-        if (data.type === 'offer' && data.senderId !== userId) {
-          // Remote peer sent offer - we're the answerer
-          isInitiatorRef.current = false;
-          const pc = peerConnectionRef.current;
-          if (pc) {
-            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-
-            ws.send(JSON.stringify({
-              type: 'answer',
-              sdp: answer.sdp,
-              senderId: userId,
-              roomId,
-            }));
-          }
-        } else if (data.type === 'answer' && data.senderId !== userId) {
-          // Remote peer sent answer - we're the initiator
-          const pc = peerConnectionRef.current;
-          if (pc) {
-            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-          }
-        } else if (data.type === 'ice-candidate' && data.senderId !== userId) {
-          // Remote ICE candidate
-          const pc = peerConnectionRef.current;
-          if (pc && data.candidate) {
-            try {
-              await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
-            } catch (err) {
-              console.error('Error adding ICE candidate:', err);
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Error processing signaling message:', err);
-      }
-    };
-
-    ws.onclose = () => {
-      console.log('Signaling WebSocket closed');
-      setIsConnected(false);
-    };
-
-    ws.onerror = (err) => {
-      console.error('Signaling WebSocket error:', err);
-      onError?.(err);
-    };
-
-    return ws;
-  }, [signalingUrl, userId, roomId, createPeerConnection, onError]);
-
-  // Create and send SDP offer
-  const createOffer = useCallback(async () => {
-    const pc = peerConnectionRef.current;
-    if (!pc) return;
-
-    try {
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: true,
-        offerToReceiveVideo: true,
-      });
-      await pc.setLocalDescription(offer);
-
-      if (signalingWsRef.current && signalingWsRef.current.readyState === WebSocket.OPEN) {
-        signalingWsRef.current.send(JSON.stringify({
-          type: 'offer',
-          sdp: offer.sdp,
-          senderId: userId,
-          roomId,
-        }));
-      }
-    } catch (err) {
-      console.error('Error creating offer:', err);
-      onError?.(err);
-    }
-  }, [userId, roomId, onError]);
-
-  // Send ICE candidates after remote description is set
-  const sendIceCandidates = useCallback(() => {
-    const pc = peerConnectionRef.current;
-    const ws = signalingWsRef.current;
-
-    if (!pc || !ws || ws.readyState !== WebSocket.OPEN) return;
-
-    const sendCandidate = (candidate) => {
-      ws.send(JSON.stringify({
-        type: 'ice-candidate',
-        candidate,
-        senderId: userId,
-        roomId,
-      }));
-    };
-
-    // Send any queued ICE candidates
-    iceCandidatesRef.current.forEach(sendCandidate);
-    iceCandidatesRef.current = [];
-  }, [userId, roomId]);
-
-  // Initialize everything
   useEffect(() => {
-    let mounted = true;
-
+    let disposed = false;
+    let ws;
     const init = async () => {
       try {
-        await initLocalStream();
-        signalingWsRef.current = connectSignaling();
-      } catch (err) {
-        console.error('Failed to initialize WebRTC:', err);
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera and microphone require HTTPS or localhost.');
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        if (disposed) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+
+        const token = localStorage.getItem('sb_access_token');
+        if (!token) throw new Error('Please sign in again to start a video session.');
+        const url = new URL(signalingUrl, window.location.href);
+        url.searchParams.set('token', token);
+        ws = new WebSocket(url.toString());
+        signalingWsRef.current = ws;
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: 'join', roomId, senderId: userId }));
+        };
+        ws.onmessage = async event => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'ready') {
+              const pc = createPeerConnection();
+              if (userRole === 'mentor') await createOffer();
+            } else if (data.type === 'offer') {
+              const pc = peerConnectionRef.current || createPeerConnection();
+              await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription, roomId, senderId: userId }));
+              for (const candidate of pendingCandidatesRef.current) await pc.addIceCandidate(candidate);
+              pendingCandidatesRef.current = [];
+            } else if (data.type === 'answer') {
+              const pc = peerConnectionRef.current;
+              if (pc) {
+                await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+                for (const candidate of pendingCandidatesRef.current) await pc.addIceCandidate(candidate);
+                pendingCandidatesRef.current = [];
+              }
+            } else if (data.type === 'ice-candidate' && data.candidate) {
+              const candidate = new RTCIceCandidate(data.candidate);
+              const pc = peerConnectionRef.current;
+              if (pc?.remoteDescription) await pc.addIceCandidate(candidate);
+              else pendingCandidatesRef.current.push(candidate);
+            } else if (data.type === 'error') {
+              throw new Error(data.message || 'Signaling server error');
+            }
+          } catch (error) {
+            console.error('Signaling message error:', error);
+            onError?.(error);
+          }
+        };
+        ws.onerror = error => onError?.(error);
+        ws.onclose = () => setIsConnected(false);
+      } catch (error) {
+        if (!disposed) {
+          console.error('WebRTC initialization failed:', error);
+          onError?.(error);
+        }
       }
     };
-
     init();
 
     return () => {
-      mounted = false;
-      cleanup();
-    };
-  }, [roomId, userId, initLocalStream, connectSignaling]);
-
-  // Cleanup
-  const cleanup = useCallback(() => {
-    if (peerConnectionRef.current) {
-      peerConnectionRef.current.close();
+      disposed = true;
+      ws?.close();
+      if (signalingWsRef.current === ws) signalingWsRef.current = null;
+      peerConnectionRef.current?.close();
       peerConnectionRef.current = null;
-    }
-    if (signalingWsRef.current) {
-      signalingWsRef.current.close();
-      signalingWsRef.current = null;
-    }
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => track.stop());
+      localStreamRef.current?.getTracks().forEach(track => track.stop());
       localStreamRef.current = null;
+      remoteStreamRef.current = null;
+      pendingCandidatesRef.current = [];
       setLocalStream(null);
-    }
-    setRemoteStream(null);
-    setIsConnected(false);
-    setConnectionState('new');
-  }, []);
+      setRemoteStream(null);
+      setIsConnected(false);
+      setConnectionState('new');
+    };
+  }, [roomId, userId, userRole, signalingUrl, createPeerConnection, createOffer, onError]);
 
-  // Toggle microphone
   const toggleMicrophone = useCallback(() => {
-    if (localStreamRef.current) {
-      const audioTrack = localStreamRef.current.getAudioTracks()[0];
-      if (audioTrack) {
-        audioTrack.enabled = !audioTrack.enabled;
-        return audioTrack.enabled;
-      }
-    }
-    return null;
+    const track = localStreamRef.current?.getAudioTracks()[0];
+    if (!track) return null;
+    track.enabled = !track.enabled;
+    return track.enabled;
   }, []);
 
-  // Toggle camera
   const toggleCamera = useCallback(() => {
-    if (localStreamRef.current) {
-      const videoTrack = localStreamRef.current.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.enabled = !videoTrack.enabled;
-        return videoTrack.enabled;
-      }
-    }
-    return null;
+    const track = localStreamRef.current?.getVideoTracks()[0];
+    if (!track) return null;
+    track.enabled = !track.enabled;
+    return track.enabled;
   }, []);
 
-  return {
-    localStream,
-    remoteStream,
-    connectionState,
-    isConnected,
-    peerConnection: peerConnectionRef.current,
-    toggleMicrophone,
-    toggleCamera,
-    cleanup,
-    createOffer,
-    sendIceCandidates,
-  };
+  return { localStream, remoteStream, connectionState, isConnected, peerConnection: peerConnectionRef.current, toggleMicrophone, toggleCamera, cleanup: () => {}, createOffer, sendIceCandidates: () => {} };
 }
