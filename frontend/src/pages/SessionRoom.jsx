@@ -30,11 +30,13 @@ export default function SessionRoom() {
 
   const handleLeave = async () => {
     if (confirm('Are you sure you want to leave this session?')) {
-      try {
-        // Mark session as completed when leaving
-        await api.post(`/sessions/${session.id}/status`, { status: 'completed' });
-      } catch (err) {
-        console.error('Failed to update session status:', err);
+      // Leaving the room must not complete a session on behalf of the student.
+      if (user?.role === 'mentor' && session?.status === 'accepted') {
+        try {
+          await api.post(`/sessions/${session.id}/status`, { status: 'completed' });
+        } catch (err) {
+          console.error('Failed to update session status:', err);
+        }
       }
       navigate('/dashboard');
     }
@@ -44,13 +46,12 @@ export default function SessionRoom() {
   useEffect(() => {
     const fetchSession = async () => {
       try {
-        const [sessionResp, docResp] = await Promise.all([
-          api.get(`/sessions/room/${roomId}`),
-          api.get(`/sessions/${roomId}/document`),
-        ]);
+        const sessionResp = await api.get(`/sessions/room/${roomId}`);
+        const sessionData = sessionResp.data;
+        const docResp = await api.get(`/sessions/${sessionData.id}/document`);
 
-        setSession(sessionResp.data);
-        setDocumentContent(docResp.data.document_content || '');
+        setSession(sessionData);
+        setDocumentContent(typeof docResp.data.document_content === 'string' ? docResp.data.document_content : '');
         setLanguage(docResp.data.language || 'javascript');
         setDocSaved(true);
       } catch (err) {
@@ -67,7 +68,7 @@ export default function SessionRoom() {
 
     const fetchHistory = async () => {
       try {
-        const response = await api.get(`/messages/${roomId}`);
+        const response = await api.get(`/messages/${session.id}`);
         const history = response.data || [];
         setMessages(
           history.map((m) => ({
@@ -88,22 +89,20 @@ export default function SessionRoom() {
     fetchHistory();
 
     // Connect WebSocket
-    const wsUrl = `ws://localhost:8000/api/messages/ws/chat/${roomId}`;
-    const ws = new WebSocket(wsUrl);
+    const token = localStorage.getItem('sb_access_token');
+    if (!token) {
+      setChatConnectionStatus('disconnected');
+      return;
+    }
+    const apiBase = api.defaults.baseURL || window.location.origin;
+    const wsBase = apiBase.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:').replace(/\/$/, '');
+    const wsUrl = new URL(`${wsBase}/messages/ws/chat/${session.id}`);
+    wsUrl.searchParams.set('token', token);
+    const ws = new WebSocket(wsUrl.toString());
     wsRef.current = ws;
 
     ws.onopen = () => {
       setChatConnectionStatus('connected');
-      if (user) {
-        ws.send(JSON.stringify({
-          session_id: roomId,
-          sender_id: user.id,
-          sender_name: user.name,
-          sender_role: user.role,
-          message: `${user.name} joined the session`,
-          message_type: 'system',
-        }));
-      }
     };
 
     ws.onmessage = (event) => {
@@ -192,17 +191,15 @@ export default function SessionRoom() {
     }
 
     const messageData = {
-      session_id: roomId,
+      session_id: session.id,
       sender_id: user?.id,
-      sender_name: user?.name,
-      sender_role: user?.role,
       message: inputValue.trim(),
       message_type: 'text',
     };
 
     wsRef.current.send(JSON.stringify(messageData));
     setInputValue('');
-  }, [inputValue, roomId, user, wsRef.current]);
+  }, [inputValue, session, user]);
 
   const handleInputChange = (e) => {
     setInputValue(e.target.value);
@@ -229,7 +226,7 @@ export default function SessionRoom() {
     };
 
     wsRef.current.send(JSON.stringify(messageData));
-  }, [documentContent, roomId, user, wsRef.current]);
+  }, [documentContent, session, user]);
 
   const formatTime = (isoString) => {
     if (!isoString) return '';
@@ -255,7 +252,7 @@ export default function SessionRoom() {
               isOwn ? 'bg-blue-500' : msg.senderRole === 'mentor' ? 'bg-purple-500' : 'bg-brand-500'
             }`}
           >
-            {msg.senderName.charAt(0).toUpperCase()}
+            {(msg.senderName || 'U').charAt(0).toUpperCase()}
           </div>
         )}
         <div
@@ -326,7 +323,7 @@ export default function SessionRoom() {
               userId={user?.id}
               userName={user?.name || 'User'}
               userRole={user?.role || 'student'}
-              signalingUrl={`ws://localhost:8000/api/sessions/ws/signaling`}
+              signalingUrl={`${(api.defaults.baseURL || window.location.origin).replace(/^http:/, 'ws:').replace(/^https:/, 'wss:').replace(/\/$/, '')}/sessions/ws/signaling`}
             />
 
             <ParticipantPresence
