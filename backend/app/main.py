@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.database.base import get_db
+from app.database.base import engine, Base, get_db
 from app.routes import auth, users, mentors, sessions, messages, admin
 
 app = FastAPI(
@@ -21,6 +21,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.on_event("startup")
+def initialize_database():
+    """Create missing tables when the configured database is available."""
+    Base.metadata.create_all(bind=engine)
+
 
 
 @app.get("/health")
