@@ -1,5 +1,6 @@
 ﻿
 from pydantic import BaseModel
+from typing import Any
 from datetime import datetime
 import uuid
 
@@ -24,4 +25,4 @@ class SessionOut(BaseModel):
 
 class SessionDocumentUpdate(BaseModel):
     language: str
-    document_content: dict
+    document_content: Any
