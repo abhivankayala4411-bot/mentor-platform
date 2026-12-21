@@ -1,4 +1,4 @@
-﻿import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import Navbar from '@/components/layout/Navbar';
 import ProtectedRoute from '@/components/layout/ProtectedRoute';
@@ -16,7 +16,7 @@ import Profile from '@/pages/Profile';
 import AdminDashboard from '@/pages/AdminDashboard';
 
 export default function App() {
-  const { user, loading, isStudent, isMentor } = useAuth();
+  const { user, loading } = useAuth();
 
   if (loading) {
     return (
@@ -36,6 +36,7 @@ export default function App() {
               <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>
         </>
@@ -57,7 +58,8 @@ export default function App() {
               <Route path="/sessions" element={<ProtectedRoute allowedRoles={["mentor"]}><SessionManagement /></ProtectedRoute>} />
               <Route path="/session/:roomId" element={<ProtectedRoute allowedRoles={["student", "mentor"]}><SessionRoom /></ProtectedRoute>} />
               <Route path="/profile" element={<ProtectedRoute allowedRoles={["student", "mentor"]}><Profile /></ProtectedRoute>} />
-              <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin", "mentor", "student"]}><AdminDashboard /></ProtectedRoute>} />
+              <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
+              <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </main>
         </>
