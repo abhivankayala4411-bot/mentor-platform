@@ -8,13 +8,9 @@ import uuid
 
 router = APIRouter()
 
-@router.get("/admin/stats")
-def get_admin_stats(
-    current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Get platform statistics for admin dashboard."""
-    # Verify user is authorized (simplified - in production check admin role)
+
+def get_admin_user(current_user: dict, db: Session) -> User:
+    """Resolve the authenticated local user and require the admin role."""
     supabase_user_id = current_user.get("sub")
     if not supabase_user_id:
         raise HTTPException(
@@ -23,8 +19,8 @@ def get_admin_stats(
         )
 
     try:
-        supabase_user_id_uuid = uuid.UUID(supabase_user_id)
-    except (ValueError, AttributeError):
+        supabase_user_id_uuid = uuid.UUID(str(supabase_user_id))
+    except (ValueError, TypeError, AttributeError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token: malformed user ID",
@@ -37,7 +33,23 @@ def get_admin_stats(
             detail="User not found",
         )
 
-    # Get statistics
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access required",
+        )
+
+    return user
+
+
+@router.get("/admin/stats")
+def get_admin_stats(
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get platform statistics for administrators."""
+    get_admin_user(current_user, db)
+
     total_users = db.query(User).count()
     total_mentors = db.query(User).filter(User.role == "mentor").count()
     total_students = db.query(User).filter(User.role == "student").count()
@@ -54,33 +66,14 @@ def get_admin_stats(
         "completedSessions": completed_sessions,
     }
 
+
 @router.get("/admin/users")
 def get_admin_users(
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get all users for admin dashboard."""
-    supabase_user_id = current_user.get("sub")
-    if not supabase_user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token: missing user ID",
-        )
-
-    try:
-        supabase_user_id_uuid = uuid.UUID(supabase_user_id)
-    except (ValueError, AttributeError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token: malformed user ID",
-        )
-
-    user = db.query(User).filter(User.supabase_user_id == supabase_user_id_uuid).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found",
-        )
+    """Get all users for administrators."""
+    get_admin_user(current_user, db)
 
     users = db.query(User).all()
     return [
@@ -94,40 +87,21 @@ def get_admin_users(
         for u in users
     ]
 
+
 @router.get("/admin/sessions")
 def get_admin_sessions(
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get all sessions for admin dashboard."""
-    supabase_user_id = current_user.get("sub")
-    if not supabase_user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token: missing user ID",
-        )
-
-    try:
-        supabase_user_id_uuid = uuid.UUID(supabase_user_id)
-    except (ValueError, AttributeError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token: malformed user ID",
-        )
-
-    user = db.query(User).filter(User.supabase_user_id == supabase_user_id_uuid).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found",
-        )
+    """Get all sessions for administrators."""
+    get_admin_user(current_user, db)
 
     sessions = db.query(SessionModel).all()
     return [
         {
             "id": str(s.id),
             "room_id": s.room_id,
-            "topic": None,  # Topic not stored in current schema
+            "topic": None,
             "status": s.status,
             "scheduled_at": s.scheduled_at.isoformat() if s.scheduled_at else None,
         }
