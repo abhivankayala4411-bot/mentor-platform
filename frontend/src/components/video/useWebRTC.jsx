@@ -11,7 +11,22 @@ export default function useWebRTC({ roomId, userId, userRole, signalingUrl, onRe
   const [remoteStream, setRemoteStream] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
 
-  const getIceServers = useCallback(() => [{ urls: 'stun:stun.l.google.com:19302' }], []);
+  const getIceServers = useCallback(() => {
+    const stunUrls = (import.meta.env.VITE_STUN_SERVERS || 'stun:stun.l.google.com:19302')
+      .split(',')
+      .map((url) => url.trim())
+      .filter(Boolean);
+    const servers = stunUrls.map((url) => ({ urls: url }));
+    const turnUrl = import.meta.env.VITE_TURN_SERVER;
+    if (turnUrl) {
+      servers.push({
+        urls: turnUrl,
+        username: import.meta.env.VITE_TURN_USERNAME || '',
+        credential: import.meta.env.VITE_TURN_CREDENTIAL || '',
+      });
+    }
+    return servers;
+  }, []);
 
   const createOffer = useCallback(async () => {
     const pc = peerConnectionRef.current;
