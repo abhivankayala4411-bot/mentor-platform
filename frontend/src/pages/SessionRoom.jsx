@@ -175,8 +175,8 @@ export default function SessionRoom() {
 
   const handleReset = useCallback(() => {
     const defaultContent = language === 'python'
-      ? '# Welcome to the collaborative editor\\n# Start typing to write code\\n# Changes sync in real-time with your mentor\\n'
-      : '// Welcome to the collaborative editor\\n// Start typing to write code\\n// Changes sync in real-time with your mentor\\n';
+      ? '# Welcome to the collaborative editor\n# Start typing to write code\n# Changes sync in real-time with your mentor\n'
+      : '// Welcome to the collaborative editor\n// Start typing to write code\n// Changes sync in real-time with your mentor\n';
     setDocumentContent(defaultContent);
     setDocSaved(false);
   }, [language]);
@@ -203,12 +203,6 @@ export default function SessionRoom() {
 
   const handleInputChange = (e) => {
     setInputValue(e.target.value);
-  };
-
-  const handleKeyPress = (e) => {
-    if (e.key === 'Enter') {
-      sendMessage(e);
-    }
   };
 
   const sendCodeSnippet = useCallback(() => {
@@ -440,7 +434,6 @@ export default function SessionRoom() {
                     placeholder="Type a message..."
                     value={inputValue}
                     onChange={handleInputChange}
-                    onKeyPress={handleKeyPress}
                     className="flex-1 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500"
                     disabled={chatConnectionStatus !== 'connected'}
                   />
@@ -452,6 +445,7 @@ export default function SessionRoom() {
                     <MessageCircle className="w-4 h-4" />
                   </button>
                   <button
+                    type="button"
                     onClick={sendCodeSnippet}
                     className="px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     disabled={chatConnectionStatus !== 'connected'}
