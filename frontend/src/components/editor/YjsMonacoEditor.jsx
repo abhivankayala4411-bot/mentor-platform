@@ -13,6 +13,7 @@ export default function YjsMonacoEditor({
   height = '100%',
   value = '',
   onContentChange,
+  onStatusChange,
 }) {
   const containerRef = useRef(null);
   const editorRef = useRef(null);
@@ -56,8 +57,9 @@ export default function YjsMonacoEditor({
 
     // Awareness updates for connected users
     awareness.on('update', () => {
-      const states = Array.from(awareness.getStates().values());
-      const users = states.filter((s) => s.client !== awareness.clientID);
+      const users = Array.from(awareness.getStates().entries())
+        .filter(([clientId]) => clientId !== awareness.clientID)
+        .map(([, state]) => state);
       setConnectedUsers(users);
     });
 
@@ -130,6 +132,10 @@ export default function YjsMonacoEditor({
       }
     };
   }, [roomId, language, userName, userColor, onContentChange]);
+
+  useEffect(() => {
+    onStatusChange?.(connectionStatus);
+  }, [connectionStatus, onStatusChange]);
 
   // Keep toolbar actions and the persisted document state in sync with Yjs.
   useEffect(() => {
