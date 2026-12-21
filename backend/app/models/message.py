@@ -17,7 +17,7 @@ class Message(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
 
     session = relationship("Session")
-    sender = relationship("User")
+    sender = relationship("User", back_populates="sent_messages", foreign_keys=[sender_id])
 
     @property
     def sender_name(self):
