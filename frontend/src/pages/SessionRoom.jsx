@@ -376,6 +376,7 @@ export default function SessionRoom() {
                   roomId={roomId}
                   value={documentContent}
                   onContentChange={handleEditorChange}
+                  onStatusChange={setEditorStatus}
                   language={language}
                   userName={user?.name || 'User'}
                   userColor="#0ea5e9"
