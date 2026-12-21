@@ -33,12 +33,23 @@ export function AuthProvider({ children }) {
     try {
       const authUser = session.user;
 
-      await api.post('/auth/register', {
+      const response = await api.post('/auth/register', {
         supabase_user_id: authUser.id,
         email: authUser.email,
         name: authUser.user_metadata?.name || authUser.email,
         role: authUser.user_metadata?.role || 'student',
       });
+
+      // Use the backend's local user ID for sessions, chat and WebRTC.
+      const backendUser = response.data;
+      setUser({
+        id: backendUser.id,
+        name: backendUser.name,
+        email: backendUser.email,
+        role: backendUser.role,
+        profile_image: backendUser.profile_image || authUser.user_metadata?.avatar_url || null,
+      });
+      return backendUser;
     } catch (err) {
       console.warn('Backend user sync warning:', err.message);
     }
