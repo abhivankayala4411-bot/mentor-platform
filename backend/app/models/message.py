@@ -18,3 +18,11 @@ class Message(Base):
 
     session = relationship("Session")
     sender = relationship("User")
+
+    @property
+    def sender_name(self):
+        return self.sender.name if self.sender else None
+
+    @property
+    def sender_role(self):
+        return self.sender.role if self.sender else None
