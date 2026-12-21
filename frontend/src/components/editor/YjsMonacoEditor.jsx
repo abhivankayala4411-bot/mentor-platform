@@ -18,6 +18,8 @@ export default function YjsMonacoEditor({
   const editorRef = useRef(null);
   const providerRef = useRef(null);
   const docRef = useRef(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [connectedUsers, setConnectedUsers] = useState([]);
 
@@ -67,7 +69,7 @@ export default function YjsMonacoEditor({
       await provider.synced;
 
       try {
-        if (ytext.length === 0 && value) ytext.insert(0, value);
+        if (ytext.length === 0 && valueRef.current) ytext.insert(0, valueRef.current);
         const editor = monaco.editor.create(containerRef.current, {
           value: ytext.toString() || '',
           language,
