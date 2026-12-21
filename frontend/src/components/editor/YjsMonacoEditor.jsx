@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { MonacoBinding } from 'y-monaco';
-import * as monaco from 'monaco-editor';
 import { Awareness } from 'y-protocols/awareness';
 
 export default function YjsMonacoEditor({
@@ -71,6 +70,9 @@ export default function YjsMonacoEditor({
       await provider.synced;
 
       try {
+        // Load Monaco only when a collaborative session editor is opened.
+        // This keeps the multi-megabyte editor runtime out of the initial app bundle.
+        const monaco = await import('monaco-editor');
         if (ytext.length === 0 && valueRef.current) ytext.insert(0, valueRef.current);
         const editor = monaco.editor.create(containerRef.current, {
           value: ytext.toString() || '',
