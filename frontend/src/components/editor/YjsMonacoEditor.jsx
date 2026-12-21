@@ -11,6 +11,8 @@ export default function YjsMonacoEditor({
   userName = 'User',
   userColor = '#0ea5e9',
   height = '100%',
+  value = '',
+  onContentChange,
 }) {
   const containerRef = useRef(null);
   const editorRef = useRef(null);
@@ -38,7 +40,7 @@ export default function YjsMonacoEditor({
 
     // Connect to WebSocket provider
     const provider = new WebsocketProvider(
-      `ws://localhost:3001`,
+      import.meta.env.VITE_YJS_WS_URL || 'ws://localhost:3001',
       roomId,
       doc,
       { awareness }
@@ -57,11 +59,15 @@ export default function YjsMonacoEditor({
       setConnectedUsers(users);
     });
 
+    const handleYTextChange = () => onContentChange?.(ytext.toString());
+    ytext.observe(handleYTextChange);
+
     // Initialize Monaco Editor after Yjs is synced
     const initMonaco = async () => {
       await provider.synced;
 
       try {
+        if (ytext.length === 0 && value) ytext.insert(0, value);
         const editor = monaco.editor.create(containerRef.current, {
           value: ytext.toString() || '',
           language,
@@ -107,6 +113,7 @@ export default function YjsMonacoEditor({
 
     // Cleanup
     return () => {
+      ytext.unobserve(handleYTextChange);
       if (editorRef.current) {
         editorRef.current.dispose();
         editorRef.current = null;
@@ -120,7 +127,15 @@ export default function YjsMonacoEditor({
         docRef.current = null;
       }
     };
-  }, [roomId, language, userName, userColor]);
+  }, [roomId, language, userName, userColor, onContentChange]);
+
+  // Keep toolbar actions and the persisted document state in sync with Yjs.
+  useEffect(() => {
+    const ytext = docRef.current?.getText('monaco');
+    if (!ytext || ytext.toString() === value) return;
+    if (ytext.length) ytext.delete(0, ytext.length);
+    if (value) ytext.insert(0, value);
+  }, [value, roomId]);
 
   return (
     <div
