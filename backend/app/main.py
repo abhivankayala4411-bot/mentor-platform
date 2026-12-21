@@ -1,8 +1,8 @@
-
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.database.base import engine, Base, get_db
 from app.routes import auth, users, mentors, sessions, messages, admin
@@ -22,11 +22,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 @app.on_event("startup")
 def initialize_database():
     """Create missing tables when the configured database is available."""
     Base.metadata.create_all(bind=engine)
 
+
+@app.get("/")
+def read_root():
+    return {
+        "message": "Backend is running",
+        "service": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+    }
 
 
 @app.get("/health")
@@ -64,4 +73,4 @@ app.include_router(messages.router, prefix="/messages", tags=["Messages"])
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)
