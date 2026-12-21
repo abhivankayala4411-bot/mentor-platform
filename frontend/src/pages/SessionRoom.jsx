@@ -217,10 +217,8 @@ export default function SessionRoom() {
       return;
     }
     const messageData = {
-      session_id: roomId,
+      session_id: session.id,
       sender_id: user?.id,
-      sender_name: user?.name,
-      sender_role: user?.role,
       message: documentContent || 'Code snippet shared',
       message_type: 'code',
     };
@@ -376,6 +374,8 @@ export default function SessionRoom() {
               <div className="flex-1 relative bg-black">
                 <YjsMonacoEditor
                   roomId={roomId}
+                  value={documentContent}
+                  onContentChange={handleEditorChange}
                   language={language}
                   userName={user?.name || 'User'}
                   userColor="#0ea5e9"
