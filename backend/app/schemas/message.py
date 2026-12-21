@@ -14,6 +14,8 @@ class MessageBase(BaseModel):
 class MessageOut(MessageBase):
     id: uuid.UUID
     created_at: datetime
+    sender_name: Optional[str] = None
+    sender_role: Optional[str] = None
 
     class Config:
         from_attributes = True
