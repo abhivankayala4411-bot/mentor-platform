@@ -16,4 +16,18 @@ export default defineConfig({
       '/ws': 'http://localhost:8000',
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('/monaco-editor/')) return 'monaco';
+          if (id.includes('/@supabase/')) return 'supabase';
+          if (id.includes('/yjs/') || id.includes('/y-websocket/') || id.includes('/y-protocols/') || id.includes('/y-monaco/')) return 'collaboration';
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) return 'react-vendor';
+          if (id.includes('/lucide-react/')) return 'icons';
+        },
+      },
+    },
+  },
 });
